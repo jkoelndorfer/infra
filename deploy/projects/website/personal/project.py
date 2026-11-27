@@ -30,8 +30,8 @@ class WebsitePersonalProject(InfrastructureProject):
     """
     Project that hosts the personal website: a private S3 bucket served through
     CloudFront at the apex and "www" hosts of the personal domain. In production,
-    the apex of the legacy personal domain redirects to the apex of the personal
-    domain.
+    the apex and "www" hosts of the legacy personal domain redirect to the apex of
+    the personal domain.
 
     NOTE: Site content is not managed here. Publish it to the site_bucket output
     with `aws s3 sync`, and upload anything in the assets_bucket output by hand.
@@ -114,7 +114,8 @@ class WebsitePersonalProject(InfrastructureProject):
         self, target_host: str, aws_opts: ResourceOptions
     ) -> None:
         """
-        Configures the apex of the legacy domain to redirect to the given host.
+        Configures the apex and "www" hosts of the legacy domain to redirect to the
+        given host.
 
         NOTE: The certificate only validates once the legacy domain's registrar
         delegates to the zone from dns.zones.
@@ -122,13 +123,17 @@ class WebsitePersonalProject(InfrastructureProject):
         legacy_apex = self.dctx.config.domains[self.legacy_domain_id].domain_for(
             self.dctx.target
         )
+        legacy_www = f"www.{legacy_apex}"
         certificate_arn = provision_certificate(
-            self.dctx, "legacy_redirect", {"legacy_apex": legacy_apex}, aws_opts
+            self.dctx,
+            "legacy_redirect",
+            {"legacy_apex": legacy_apex, "legacy_www": legacy_www},
+            aws_opts,
         )
         distribution = provision_redirect_distribution(
             "legacy_redirect",
             f"{self.dctx.target.environment}-personal-website-legacy-redirect",
-            aliases=[legacy_apex],
+            aliases=[legacy_apex, legacy_www],
             target_host=target_host,
             certificate_arn=certificate_arn,
             aws_opts=aws_opts,
@@ -136,15 +141,16 @@ class WebsitePersonalProject(InfrastructureProject):
 
         # As with the personal domain, dns.core also manages TXT and MX records
         # at this apex, which a CNAME cannot coexist with.
-        for record_type in ["A", "AAAA"]:
-            route53_alias_record(
-                f"legacy_apex.{record_type.lower()}",
-                dctx=self.dctx,
-                domain_id=self.legacy_domain_id,
-                name=".",
-                type=record_type,
-                alias_name=distribution.domain_name,
-                alias_zone_id=distribution.hosted_zone_id,
-            )
+        for host, name in [("legacy_apex", "."), ("legacy_www", "www")]:
+            for record_type in ["A", "AAAA"]:
+                route53_alias_record(
+                    f"{host}.{record_type.lower()}",
+                    dctx=self.dctx,
+                    domain_id=self.legacy_domain_id,
+                    name=name,
+                    type=record_type,
+                    alias_name=distribution.domain_name,
+                    alias_zone_id=distribution.hosted_zone_id,
+                )
 
         export("legacy_redirect_distribution_id", distribution.id)
