@@ -12,6 +12,7 @@ from typing import Generator
 import pytest
 
 from backup.application import BackupApplication
+from backup.report import BackupReport
 
 from testlib.backupsrc import BackupSourceInfo
 
@@ -398,3 +399,56 @@ def test_restic_backup_nest_requires_for_each(
 
     assert e.value.code == 2
     assert "--nest requires --for-each" in capsys.readouterr().err
+
+
+class RecordingReporter:
+    """
+    Reporter that records the reports it is given instead of submitting them.
+    """
+
+    def __init__(self) -> None:
+        self.reports: list[BackupReport] = []
+
+    def report(self, backup_report: BackupReport) -> None:
+        self.reports.append(backup_report)
+
+
+def test_main_reports_exception(monkeypatch: pytest.MonkeyPatch) -> None:
+    """
+    Tests that an operation that raises an exception still has its failure
+    reported, and that the exception is raised afterwards.
+    """
+    app = BackupApplication()
+    reporter = RecordingReporter()
+    monkeypatch.setattr(app, "reporter", lambda _: reporter)
+
+    def fail(_: object) -> BackupReport:
+        raise RuntimeError("restic output is not JSON")
+
+    monkeypatch.setattr(app, "restic_check", fail)
+
+    with pytest.raises(RuntimeError, match="not JSON"):
+        app.main(
+            [
+                "--name",
+                "Restic Check",
+                "--reporter",
+                "googlechat",
+                "restic",
+                "--repository",
+                "repo",
+                "--cache-dir",
+                "cache",
+                "--password-file",
+                "password",
+                "check",
+            ]
+        )
+
+    assert len(reporter.reports) == 1
+    report = reporter.reports[0]
+    error = report.find_one_field(lambda f: f.label == "Error")
+    assert report.name == "Restic Check"
+    assert not report.successful
+    assert error is not None
+    assert error.data == "RuntimeError: restic output is not JSON"

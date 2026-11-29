@@ -21,7 +21,7 @@ from . import log
 from .rclone import RcloneClient, RcloneService
 from .restic import ResticClient, ResticService
 from .reporter import BackupReporter, GoogleChatBackupReporter, GoogleChatReportRenderer
-from .report import BackupReport
+from .report import BackupReport, BackupReportFieldAnnotation as A
 
 
 class BackupApplication:
@@ -339,6 +339,17 @@ class BackupApplication:
                 # an error before we get here.
                 raise ValueError(f"invalid reporter type: {args.reporter}")
 
+    def exception_report(self, name: str, e: Exception) -> BackupReport:
+        """
+        Returns a failed report for an operation that raised an exception instead
+        of producing a report.
+        """
+        report: BackupReport = BackupReport(name)
+        report.new_field(
+            "Error", f"{type(e).__name__}: {e}", lambda _: A.MULTILINE_TEXT
+        )
+        return report
+
     def main(self, argv: list[str]) -> int:
         """
         The entrypoint for the backup application.
@@ -349,7 +360,13 @@ class BackupApplication:
             argparser.error("--nest requires --for-each")
         self.configure_logger(args)
         reporter = self.reporter(args)
-        backup_report: BackupReport = args.func(args)
+        try:
+            backup_report: BackupReport = args.func(args)
+        except Exception as e:
+            # The operation produced no report, so one is posted for its failure.
+            # Re-raising leaves the exception to be logged and to fail the process.
+            reporter.report(self.exception_report(args.name, e))
+            raise
         self.backup_report = backup_report
         reporter.report(backup_report)
 
