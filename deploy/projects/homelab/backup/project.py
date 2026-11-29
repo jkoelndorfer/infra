@@ -22,6 +22,7 @@ from ..ctr_registry import (
 )
 from ..forgejo import HomelabForgejoProject
 from ..kubernetes import HomelabBackingVolumeID, namespace
+from ..monitoring import HomelabMonitoringProject
 from ..silverbullet import HomelabSilverBulletProject
 from ..syncthing import HomelabSyncthingProject
 from ..vaultwarden import HomelabVaultwardenProject
@@ -29,6 +30,7 @@ from ..vaultwarden import HomelabVaultwardenProject
 from .debug import provision_backup_debug_deployment
 from .kserv import provision_kserv_backup
 from .kubernetes import provision_kubernetes_sa
+from .metrics import provision_metrics_push_secret
 from .s3 import provision_backup_bucket
 from .iam import provision_iam
 from .volume import (
@@ -51,6 +53,7 @@ class HomelabBackupProject(InfrastructureProject):
             HomelabArgoWorkflowsProject.stack(prod),
             HomelabContainerRegistryProject.stack(prod),
             HomelabForgejoProject.stack(target),
+            HomelabMonitoringProject.stack(prod),
             HomelabSilverBulletProject.stack(target),
             HomelabSyncthingProject.stack(target),
             HomelabVaultwardenProject.stack(target),
@@ -125,6 +128,11 @@ class HomelabBackupProject(InfrastructureProject):
         ref_volume_provisioning_result = provision_ref_volumes(
             dctx=self.dctx,
             namespace=ns_name,
+            k8s_opts=self.k8s_ropts,
+        )
+        provision_metrics_push_secret(
+            dctx=self.dctx,
+            namespace_name=ns_name,
             k8s_opts=self.k8s_ropts,
         )
         service_account = provision_kubernetes_sa(

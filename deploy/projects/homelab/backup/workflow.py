@@ -16,6 +16,7 @@ from ..forgejo import HomelabForgejoProject
 from ..silverbullet import HomelabSilverBulletProject
 from ..syncthing import HomelabSyncthingProject
 from ..vaultwarden import HomelabVaultwardenProject
+from .metrics import METRICS_PUSH_SECRET
 from .volume import RefVolumeProvisionResult
 
 SCHEDULE = "0 3 * * *"
@@ -145,6 +146,9 @@ def backup_container_env(bucket_name: Input[str]) -> list[k8s.core.v1.EnvVarArgs
     }
     return [
         _secret_env("GOOGLE_CHAT_WEBHOOK_URL", "google-chat-webhook", "url"),
+        _secret_env("METRICS_PUSH_URL", METRICS_PUSH_SECRET, "url"),
+        _secret_env("METRICS_PUSH_USERNAME", METRICS_PUSH_SECRET, "username"),
+        _secret_env("METRICS_PUSH_PASSWORD", METRICS_PUSH_SECRET, "password"),
         _secret_env("AWS_ACCESS_KEY_ID", "aws-backup", "aws_access_key_id"),
         _secret_env("AWS_SECRET_ACCESS_KEY", "aws-backup", "aws_secret_access_key"),
         *[k8s.core.v1.EnvVarArgs(name=k, value=v) for k, v in literals.items()],
@@ -174,6 +178,8 @@ def _restic_command(name: str, *subcommand: Input[str]) -> list[Input[str]]:
         "/app/backup.py",
         "--reporter",
         "googlechat",
+        "--metrics",
+        "victoriametrics",
         "--name",
         name,
         "restic",
@@ -355,6 +361,8 @@ def _templates(
                     "/app/backup.py",
                     "--reporter",
                     "googlechat",
+                    "--metrics",
+                    "victoriametrics",
                     "--name",
                     "S3 Restic Repository",
                     "rclone",
