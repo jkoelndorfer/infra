@@ -47,6 +47,7 @@ app)
 	appdeps_ctr=$(buildah from 'backupjob:appdeps')
 
 	buildah add "$appdeps_ctr" 'app/backup.py' '/app/backup.py'
+	buildah add "$appdeps_ctr" 'app/logexec.py' '/app/logexec.py'
 	buildah add "$appdeps_ctr" 'app/backup' '/app/backup'
 	buildah add "$appdeps_ctr" 'app/pytest.ini' '/app/pytest.ini'
 	buildah add "$appdeps_ctr" 'app/tests' '/app/tests'

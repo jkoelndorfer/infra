@@ -13,6 +13,7 @@ exception, if there is one.
 from datetime import UTC, datetime
 import json
 import logging
+from types import TracebackType
 from typing import Any, TextIO
 
 LOG_PREFIX = "johnk.infra.backupjob"
@@ -93,3 +94,17 @@ def configure(stream: TextIO, level: int, context: dict[str, Any]) -> None:
         log.removeHandler(h)
     log.addHandler(handler)
     log.setLevel(level)
+
+
+def log_unhandled_exception(
+    exc_type: type[BaseException],
+    exc: BaseException,
+    tb: TracebackType | None,
+) -> None:
+    """
+    Logs an exception that nothing handled as a JSON record, rather than as the
+    interpreter's plain-text traceback. Install it as `sys.excepthook`.
+    """
+    logger(None).critical(
+        "failed with an unhandled exception", exc_info=(exc_type, exc, tb)
+    )
