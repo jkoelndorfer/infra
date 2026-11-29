@@ -8,7 +8,9 @@ node and sends them to VictoriaLogs.
 Fluent Bit tails the container runtime's log files under /var/log/containers,
 reassembles lines that the runtime split, and adds each pod's namespace, name,
 container and labels, which it looks up through the Kubernetes API. Each pod's
-containers are a VictoriaLogs stream of their own [2].
+containers are a VictoriaLogs stream of their own [2]. A line that is a JSON object
+is turned into fields under `app`, and its `msg` or `message` becomes the line's
+message [4].
 
 Fluent Bit keeps its read positions in a database, and buffers logs that
 VictoriaLogs has not accepted yet, in a directory on the host, so that neither is
@@ -26,6 +28,7 @@ A pod opts out of collection with the annotation `fluentbit.io/exclude: "true"`
 [1]: https://docs.fluentbit.io/manual/installation/downloads/kubernetes
 [2]: https://docs.victoriametrics.com/victorialogs/keyconcepts/#stream-fields
 [3]: https://docs.fluentbit.io/manual/data-pipeline/filters/kubernetes#kubernetes-annotations
+[4]: https://docs.fluentbit.io/manual/data-pipeline/filters/kubernetes#configuration-parameters
 """
 
 from dataclasses import dataclass
@@ -78,6 +81,23 @@ drops the oldest buffered logs beyond this.
 NAMESPACE_FIELD = "kubernetes.namespace_name"
 POD_FIELD = "kubernetes.pod_name"
 CONTAINER_FIELD = "kubernetes.container_name"
+
+APP_FIELD = "app"
+"""
+The field that holds the fields of a line that is a JSON object, so that a line's
+`level` is the field `app.level`.
+"""
+
+MESSAGE_FIELDS = [f"{APP_FIELD}.msg", f"{APP_FIELD}.message", "log"]
+"""
+The fields that hold a line's message, in order of preference: the message of a line
+that is a JSON object, under the keys that its loggers commonly use, or else the
+line itself.
+
+NOTE: A JSON line with none of these keys has no message, and VictoriaLogs gives it
+a placeholder that says so. Its fields are still searchable. Add the key here if an
+application uses another.
+"""
 
 STREAM_FIELDS = [NAMESPACE_FIELD, POD_FIELD, CONTAINER_FIELD]
 """
@@ -302,13 +322,15 @@ def _config(victorialogs_host: str, victorialogs_port: int) -> dict[str, Any]:
     [1]: https://docs.fluentbit.io/manual/administration/configuring-fluent-bit/yaml
     """
     tag_prefix = "kube."
-    # VictoriaLogs takes the fields' roles as query parameters [1].
+    # VictoriaLogs takes the fields' roles as query parameters [1], and the first
+    # of the message fields that is not empty [2].
     #
     # [1]: https://docs.victoriametrics.com/victorialogs/data-ingestion/fluentbit/
+    # [2]: https://docs.victoriametrics.com/victorialogs/data-ingestion/#http-parameters
     insert_query = urlencode(
         {
             "_stream_fields": ",".join(STREAM_FIELDS),
-            "_msg_field": "log",
+            "_msg_field": ",".join(MESSAGE_FIELDS),
             "_time_field": "date",
             # The container runtime's flag for a partial line, which the CRI
             # parser has already acted on.
@@ -357,6 +379,13 @@ def _config(victorialogs_host: str, victorialogs_port: int) -> dict[str, Any]:
                     "buffer_size": "0",
                     "k8s-logging.exclude": "on",
                     "k8s-logging.parser": "off",
+                    # Makes the fields of a line that is a JSON object searchable,
+                    # under a key of their own so that they cannot collide with the
+                    # pod's metadata. Other lines are left as they are. The merged
+                    # line is dropped, because its fields hold all of it.
+                    "merge_log": "on",
+                    "merge_log_key": APP_FIELD,
+                    "keep_log": "off",
                 },
             ],
             "outputs": [

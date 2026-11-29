@@ -12,7 +12,7 @@ from typing import Any
 
 from infralib import DeploymentContext
 
-from ..fluent_bit import CONTAINER_FIELD, NAMESPACE_FIELD, POD_FIELD
+from ..fluent_bit import APP_FIELD, CONTAINER_FIELD, NAMESPACE_FIELD, POD_FIELD
 from .common import (
     LOGS_DATASOURCE,
     Dashboard,
@@ -40,14 +40,20 @@ _POD = f"{POD_FIELD}:=$pod"
 _CONTAINER = f"{CONTAINER_FIELD}:=$container"
 _SELECTED = f"{_PODS} {_NAMESPACE} {_POD} {_CONTAINER} ($search)"
 
-_ERRORS = "(i(error) or i(fatal) or i(panic))"
+_ERRORS = (
+    "(i(error) or i(fatal) or i(panic) "
+    f'or {APP_FIELD}.level:~"(?i)^(error|fatal|panic|critical)$")'
+)
 """
-A filter of the lines that mention an error, by word and regardless of case. It is a
-guess, because the pods do not log in a common format.
+A filter of the lines that mention an error, by word and regardless of case, or that
+are JSON with an error level. It is a guess, because the pods do not log in a common
+format. The level is checked because the message of a JSON line need not mention
+it.
 """
 
 _ERRORS_DESCRIPTION = (
-    'Lines that contain the word "error", "fatal" or "panic", in any case.'
+    'Lines that contain the word "error", "fatal" or "panic", in any case, or that '
+    'are JSON with one of those levels or "critical".'
 )
 
 

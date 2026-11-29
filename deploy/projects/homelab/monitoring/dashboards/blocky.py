@@ -8,9 +8,9 @@ how fast, and the domains that each client looks up. The query metrics come from
 Blocky, through the job that `projects.homelab.monitoring.blocky_metrics` defines.
 The lookups come from Blocky's query log, which Fluent Bit collects.
 
-Blocky logs each query as a line of JSON. The lookups' panels unpack its fields when
-they query, and the client and domain variables narrow them to the lookups that
-match. Clicking a domain or client in a table narrows the dashboard to it.
+Blocky logs each query as a line of JSON, whose fields Fluent Bit stores under
+`app`. The client and domain variables narrow the lookups' panels to the lookups
+that match. Clicking a domain or client in a table narrows the dashboard to it.
 """
 
 from typing import Any
@@ -19,7 +19,7 @@ from infralib import DeploymentContext
 
 from ...blocky import HomelabBlockyProject
 from ..blocky_metrics import JOB_NAME
-from ..fluent_bit import NAMESPACE_FIELD
+from ..fluent_bit import APP_FIELD, NAMESPACE_FIELD
 from .common import (
     LOGS_DATASOURCE,
     Dashboard,
@@ -45,31 +45,20 @@ _JOB = f'job="{JOB_NAME}"'
 # zero, such as the duration of a query that its cache answered.
 #
 # [1]: https://github.com/0xERR0R/blocky/blob/main/querylog/logger_writer.go
-_CLIENT = "client_names"
-_CLIENT_IP = "client_ip"
-_DOMAIN = "question_name"
-_QUERY_TYPE = "question_type"
-_RESPONSE_TYPE = "response_type"
-_RESPONSE_REASON = "response_reason"
-_ANSWER = "answer"
-_QUERY_FIELDS = [
-    _CLIENT,
-    _CLIENT_IP,
-    _DOMAIN,
-    _QUERY_TYPE,
-    _RESPONSE_TYPE,
-    _RESPONSE_REASON,
-    _ANSWER,
-]
+_CLIENT = f"{APP_FIELD}.client_names"
+_CLIENT_IP = f"{APP_FIELD}.client_ip"
+_DOMAIN = f"{APP_FIELD}.question_name"
+_QUERY_TYPE = f"{APP_FIELD}.question_type"
+_RESPONSE_TYPE = f"{APP_FIELD}.response_type"
+_RESPONSE_REASON = f"{APP_FIELD}.response_reason"
+_ANSWER = f"{APP_FIELD}.answer"
 
-# Blocky's JSON log lines [1] name their message msg, and their logger prefix, which
-# is queryLog for the query log's lines.
+# Blocky's JSON log lines [1] name their message msg, which is the line's message in
+# VictoriaLogs, and their logger prefix, which is queryLog for the query log's lines.
 #
 # [1]: https://github.com/0xERR0R/blocky/blob/main/log/logger.go
-_LEVEL = "level"
-_MESSAGE = "msg"
-_PREFIX = "prefix"
-_ERROR = "error"
+_PREFIX = f"{APP_FIELD}.prefix"
+_ERROR = f"{APP_FIELD}.error"
 _QUERY_LOG_PREFIX = "queryLog"
 _QUERY_LOG_MESSAGE = '"query resolved"'
 
@@ -93,13 +82,10 @@ def blocky_dashboard(dctx: DeploymentContext) -> Dashboard:
         f"_stream:{{{NAMESPACE_FIELD}="
         f'"{HomelabBlockyProject.metrics_endpoint(dctx).namespace}"}}'
     )
-    # The phrase filter skips the other lines before unpacking, which is the costly
-    # part. The variables are regular expressions, which match every value when
-    # they are empty.
+    # The variables are regular expressions, which match every value when they are
+    # empty.
     lookups = (
-        f"{stream} {_QUERY_LOG_MESSAGE} "
-        f"| unpack_json fields ({', '.join([_LEVEL, _PREFIX, *_QUERY_FIELDS])}) "
-        f"| filter {_PREFIX}:={_QUERY_LOG_PREFIX} "
+        f"{stream} {_QUERY_LOG_MESSAGE} {_PREFIX}:={_QUERY_LOG_PREFIX} "
         f'({_CLIENT}:~"$client" or {_CLIENT_IP}:~"$client") '
         f'{_DOMAIN}:~"$domain"'
     )
@@ -196,8 +182,6 @@ def blocky_dashboard(dctx: DeploymentContext) -> Dashboard:
             "Blocky's logs other than its query log, each line led by its logger. "
             "Neither variable applies to these.",
             f"{stream} -{_QUERY_LOG_MESSAGE} "
-            f"| unpack_json fields ({_LEVEL}, {_PREFIX}, {_MESSAGE}, {_ERROR}) "
-            f'| format if ({_MESSAGE}:*) "<{_MESSAGE}>" as _msg '
             f'| format if ({_ERROR}:*) "<_msg>: <{_ERROR}>" as _msg '
             f'| format if ({_PREFIX}:*) "<{_PREFIX}>: <_msg>" as _msg',
             {"h": 10, "w": 24, "x": 0, "y": 62},
