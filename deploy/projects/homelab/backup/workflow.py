@@ -48,6 +48,13 @@ FORGEJO_DATA_VOLUME_PATH = "/data/forgejo"
 SILVERBULLET_DATA_VOLUME_PATH = "/data/silverbullet"
 VAULTWARDEN_DATA_VOLUME_PATH = "/data/vaultwarden"
 
+SYNCTHING_NESTED_FOLDERS = ["game-saves"]
+"""
+The Syncthing folders whose children are each backed up separately, so that each
+child is retained as its own series of snapshots. Every other folder is backed up
+as a whole.
+"""
+
 CTR_IMAGE = "{{ workflow.parameters.ctrimage }}"
 CTR_IMAGE_PULL_POLICY = "Always"
 """
@@ -262,6 +269,11 @@ def _templates(
         },
         restic_backup("restic-backup"),
         restic_backup("restic-backup-for-each", "--for-each"),
+        restic_backup(
+            "restic-backup-syncthing-data",
+            "--for-each",
+            *(a for f in SYNCTHING_NESTED_FOLDERS for a in ("--nest", f)),
+        ),
         {
             "name": "restic-prune-repack",
             "container": {
@@ -520,7 +532,7 @@ def _tasks(dctx: DeploymentContext) -> list[dict[str, Any]]:
         ),
         {
             "name": "restic-backup-syncthing-data",
-            "template": "restic-backup-for-each",
+            "template": "restic-backup-syncthing-data",
             "arguments": _params(
                 {
                     "name": "Backup Syncthing Data",
