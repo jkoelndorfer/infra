@@ -55,6 +55,12 @@ The pull policy for CTR_IMAGE. Its tag is reused for each new build, so a node
 would otherwise keep running whichever build it pulled first.
 """
 
+LOGEXEC = "/app/logexec.py"
+"""
+The image's command wrapper, which logs a command and its output as JSON. Each
+command of a script is prefixed with it.
+"""
+
 BACKUP_MOUNT = {"name": "local-backup", "mountPath": BACKUP_VOLUME_PATH}
 SECRETS_MOUNT = {"name": "secrets", "mountPath": SECRET_VOLUME_PATH, "readOnly": True}
 
@@ -238,9 +244,11 @@ def _templates(
                 "command": [
                     "bash",
                     "-c",
-                    "set -euxo pipefail\n"
-                    'kubectl -n "$NAMESPACE" scale --replicas="$REPLICAS" "${KIND}/${NAME}"\n'
-                    'kubectl -n "$NAMESPACE" rollout status --watch "${KIND}/${NAME}"\n',
+                    "set -euo pipefail\n"
+                    f'{LOGEXEC} kubectl -n "$NAMESPACE" scale --replicas="$REPLICAS" '
+                    '"${KIND}/${NAME}"\n'
+                    f'{LOGEXEC} kubectl -n "$NAMESPACE" rollout status --watch '
+                    '"${KIND}/${NAME}"\n',
                 ],
                 "env": _env(
                     {
@@ -294,9 +302,10 @@ def _templates(
                 "command": [
                     "bash",
                     "-c",
-                    "set -euxo pipefail\n"
-                    'rclone -v --checksum --stats=0 sync "$SOURCE" "$DESTINATION"\n'
-                    'chown -R "${FILE_USER}:${FILE_GROUP}" "$DESTINATION"\n',
+                    "set -euo pipefail\n"
+                    f"{LOGEXEC} rclone -v --use-json-log --checksum --stats=0 sync "
+                    '"$SOURCE" "$DESTINATION"\n'
+                    f'{LOGEXEC} chown -R "${{FILE_USER}}:${{FILE_GROUP}}" "$DESTINATION"\n',
                 ],
                 "env": [
                     *env,
