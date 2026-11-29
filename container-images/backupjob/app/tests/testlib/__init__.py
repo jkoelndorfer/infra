@@ -8,6 +8,7 @@ Contains code to support tests.
 from .backupsrc import BackupSourceInfo, BackupSourceSubdirectory
 from .cmd import CommandResultFactoryOutput, MockCommandExecutor
 from .datagen import DataGenerator
+from .log import log_records
 
 __all__ = [
     "BackupSourceInfo",
@@ -15,4 +16,5 @@ __all__ = [
     "CommandResultFactoryOutput",
     "DataGenerator",
     "MockCommandExecutor",
+    "log_records",
 ]

@@ -2,6 +2,8 @@
 Global test configuration for backup tests.
 """
 
+import io
+import logging
 from pathlib import Path
 import shutil
 from tempfile import mkdtemp
@@ -9,6 +11,7 @@ from typing import Generator
 
 import pytest
 
+from backup import log as backup_log
 from testlib import (
     BackupSourceInfo,
     BackupSourceSubdirectory,
@@ -74,3 +77,18 @@ def tmpdir() -> Generator[Path]:
     yield d
 
     shutil.rmtree(d, ignore_errors=True)
+
+
+@pytest.fixture
+def log_stream() -> Generator[io.StringIO, None, None]:
+    """
+    Configures the application's logger to write to a stream, which the test can
+    read, and removes that configuration afterwards.
+    """
+    stream = io.StringIO()
+    backup_log.configure(stream, logging.INFO, {"backup": "Test Backup"})
+    yield stream
+    app_logger = backup_log.logger(None)
+    for h in list(app_logger.handlers):
+        app_logger.removeHandler(h)
+    app_logger.setLevel(logging.NOTSET)

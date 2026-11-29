@@ -8,7 +8,7 @@ The BackupApplication is invoked by the backup script to perform backups.
 """
 
 from argparse import ArgumentParser, Namespace, _SubParsersAction
-from logging import INFO, StreamHandler
+from logging import INFO
 from os import environ
 from pathlib import Path
 from sys import stderr
@@ -17,7 +17,7 @@ from typing import Optional
 from requests import Session
 
 from .cmd import cmdexec
-from .log import logger
+from . import log
 from .rclone import RcloneClient, RcloneService
 from .restic import ResticClient, ResticService
 from .reporter import BackupReporter, GoogleChatBackupReporter, GoogleChatReportRenderer
@@ -201,13 +201,16 @@ class BackupApplication:
 
         pr.set_defaults(func=self.restic_prune_repack)
 
-    def configure_logger(self) -> None:
+    def configure_logger(self, args: Namespace) -> None:
         """
-        Configures the logger for this application.
+        Configures the logger for this application, so that every record names the
+        backup and the operation that produced it.
         """
-        log = logger(None)
-        log.addHandler(StreamHandler(stream=stderr))
-        log.setLevel(INFO)
+        log.configure(
+            stderr,
+            INFO,
+            {"backup": args.name, "operation": args.func.__name__},
+        )
 
     def rclone_service(self, args: Namespace) -> RcloneService:
         """
@@ -328,9 +331,9 @@ class BackupApplication:
         """
         The entrypoint for the backup application.
         """
-        self.configure_logger()
         argparser = self.argparser()
         args = argparser.parse_args(argv)
+        self.configure_logger(args)
         reporter = self.reporter(args)
         backup_report: BackupReport = args.func(args)
         self.backup_report = backup_report
