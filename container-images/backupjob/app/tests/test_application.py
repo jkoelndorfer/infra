@@ -333,3 +333,68 @@ def test_restic_backup_for_each(
         assert len(subreports) == backup_src_info.total_top_level_backup_targets
     else:
         assert subreports == []
+
+
+def test_restic_backup_nest_args() -> None:
+    """
+    Tests that --nest may be repeated.
+    """
+    args = (
+        BackupApplication()
+        .argparser()
+        .parse_args(
+            [
+                "--name",
+                "Data Backup",
+                "--reporter",
+                "googlechat",
+                "restic",
+                "--repository",
+                "repo",
+                "--cache-dir",
+                "cache",
+                "--password-file",
+                "password",
+                "backup",
+                "--for-each",
+                "--nest",
+                "game-saves",
+                "--nest",
+                "other",
+                "src",
+            ]
+        )
+    )
+
+    assert args.nest == ["game-saves", "other"]
+
+
+def test_restic_backup_nest_requires_for_each(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """
+    Tests that --nest is rejected without --for-each, before any backup runs.
+    """
+    with pytest.raises(SystemExit) as e:
+        BackupApplication().main(
+            [
+                "--name",
+                "Data Backup",
+                "--reporter",
+                "googlechat",
+                "restic",
+                "--repository",
+                "repo",
+                "--cache-dir",
+                "cache",
+                "--password-file",
+                "password",
+                "backup",
+                "--nest",
+                "game-saves",
+                "src",
+            ]
+        )
+
+    assert e.value.code == 2
+    assert "--nest requires --for-each" in capsys.readouterr().err

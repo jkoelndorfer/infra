@@ -10,7 +10,20 @@ import pytest
 from backup.cmd import cmdexec
 from backup.restic import ResticClient, ResticService
 
-from testlib import BackupSourceInfo
+from testlib import BackupSourceInfo, DataGenerator
+
+
+@pytest.fixture
+def nested_src(datagen: DataGenerator) -> Path:
+    """
+    Backup source directory where the "nested" directory has two children of its
+    own, alongside a "plain" directory.
+    """
+    root = Path("nested-src")
+    datagen.generate_random(root / "plain", 4, 64)
+    datagen.generate_random(root / "nested" / "a", 2, 64)
+    datagen.generate_random(root / "nested" / "b", 3, 64)
+    return datagen.root / root
 
 
 @pytest.fixture
@@ -419,3 +432,149 @@ class TestResticServiceIntegration:
 
         assert snapshots_removed is not None
         assert snapshots_removed.data == 1
+
+    @pytest.mark.slow
+    def test_backup_for_each_nested(
+        self,
+        nested_src: Path,
+        restic_client: ResticClient,
+        restic_service: ResticService,
+    ) -> None:
+        """
+        Tests that a nested directory gets one snapshot for each of its children,
+        and none of its own.
+        """
+        report = restic_service.backup(
+            name="Nested",
+            source=nested_src,
+            for_each=True,
+            skip_if_unchanged=True,
+            exclude_files=[],
+            nest=["nested"],
+        )
+
+        names = sorted(r.name for r in report.all_reports())
+        snapshot_paths = sorted(
+            str(p) for s in restic_client.snapshots().snapshots for p in s.paths
+        )
+
+        assert report.successful
+        assert names == [
+            "Nested",
+            "Nested / nested",
+            "Nested / nested / a",
+            "Nested / nested / b",
+            "Nested / plain",
+        ]
+        assert snapshot_paths == [
+            str(nested_src / "nested" / "a"),
+            str(nested_src / "nested" / "b"),
+            str(nested_src / "plain"),
+        ]
+
+    @pytest.mark.slow
+    def test_backup_for_each_nested_retention(
+        self,
+        nested_src: Path,
+        restic_client: ResticClient,
+        restic_service: ResticService,
+    ) -> None:
+        """
+        Tests that the children of a nested directory are each retained as their
+        own series of snapshots.
+        """
+        for i in range(2):
+            restic_service.backup(
+                name=f"Nested {i}",
+                source=nested_src,
+                for_each=True,
+                skip_if_unchanged=False,
+                exclude_files=[],
+                nest=["nested"],
+            )
+
+        restic_service.prune_repack(
+            name="Prune/Repack",
+            keep_last=1,
+            keep_within_hourly=None,
+            keep_within_daily=None,
+            keep_within_weekly=None,
+            keep_within_monthly=None,
+            keep_within_yearly=None,
+        )
+
+        snapshot_paths = sorted(
+            str(p) for s in restic_client.snapshots().snapshots for p in s.paths
+        )
+
+        # One snapshot is kept for each of plain, nested/a, and nested/b.
+        assert snapshot_paths == [
+            str(nested_src / "nested" / "a"),
+            str(nested_src / "nested" / "b"),
+            str(nested_src / "plain"),
+        ]
+
+    @pytest.mark.slow
+    def test_backup_for_each_nested_unchanged_omittable(
+        self, nested_src: Path, restic_service: ResticService
+    ) -> None:
+        """
+        Tests that a nested directory's report is omittable when none of its
+        children changed.
+        """
+        for _ in range(2):
+            report = restic_service.backup(
+                name="Nested",
+                source=nested_src,
+                for_each=True,
+                skip_if_unchanged=True,
+                exclude_files=[],
+                nest=["nested"],
+            )
+
+        not_omittable = [r.name for r in report.all_reports() if not r.omittable]
+
+        assert report.successful
+        assert not_omittable == ["Nested"]
+
+    @pytest.mark.slow
+    def test_backup_for_each_nested_missing(
+        self, nested_src: Path, restic_service: ResticService
+    ) -> None:
+        """
+        Tests that a nested directory that is not found fails the backup, while
+        the other children are still backed up.
+        """
+        report = restic_service.backup(
+            name="Nested",
+            source=nested_src,
+            for_each=True,
+            skip_if_unchanged=True,
+            exclude_files=[],
+            nest=["nested", "absent"],
+        )
+
+        missing = report.find_one_field(
+            lambda f: f.label == "Missing Nested Directories"
+        )
+
+        assert not report.successful
+        assert missing is not None
+        assert missing.data == "absent"
+        assert all(r.successful for r in report.subreports)
+
+    def test_backup_nest_requires_for_each(
+        self, nested_src: Path, restic_service: ResticService
+    ) -> None:
+        """
+        Tests that nest is rejected without for_each.
+        """
+        with pytest.raises(ValueError):
+            restic_service.backup(
+                name="Nested",
+                source=nested_src,
+                for_each=False,
+                skip_if_unchanged=True,
+                exclude_files=[],
+                nest=["nested"],
+            )

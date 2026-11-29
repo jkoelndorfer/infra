@@ -5,6 +5,7 @@ backup.restic.service
 Contains the implementation for the restic service.
 """
 
+from collections.abc import Collection
 from datetime import datetime
 from pathlib import Path
 from typing import Optional, Tuple
@@ -35,13 +36,16 @@ class ResticService:
         for_each: bool,
         skip_if_unchanged: bool,
         exclude_files: list[Path],
+        nest: Collection[str] = (),
     ) -> BackupReport:
         """
         Performs a backup of the source directory, performing any required
         repository initialization first.
 
         If for_each is True, runs one backup for each directory and regular
-        file that is a child of the source directory.
+        file that is a child of the source directory. A child directory whose
+        name is in nest instead gets one backup for each of its own children,
+        so each of those is retained as its own series of snapshots.
         """
         report = BackupReport(name=name)
         report.new_field("Repository", self.client.repository_path, lambda _: None)
@@ -53,6 +57,9 @@ class ResticService:
         report.new_field("Start Time", datetime.now(), lambda _: None)
         end_time = report.new_field("End Time", datetime.now(), lambda _: None)
 
+        if nest and not for_each:
+            raise ValueError("nest requires for_each")
+
         exclude_files = exclude_files.copy()
 
         try:
@@ -63,7 +70,7 @@ class ResticService:
 
             if for_each:
                 self._backup_for_each(
-                    source, skip_if_unchanged, exclude_files.copy(), report
+                    source, skip_if_unchanged, exclude_files.copy(), report, nest
                 )
             else:
                 self._backup_single(
@@ -221,37 +228,67 @@ class ResticService:
         skip_if_unchanged: bool,
         exclude_files: list[Path],
         report: BackupReport,
+        nest: Collection[str] = (),
     ) -> None:
         """
         Performs one restic backup for each directory inside source.
 
+        A child directory whose name is in nest is backed up the same way, one
+        level deeper: one restic backup for each of its own children.
+
         A subreport is produced for each backed-up directory if there were changes.
         """
         all_subreports: list[BackupReport] = list()
+        missing_nest = set(nest)
         self._add_implicit_exclude_file(source, exclude_files)
 
         try:
             for p in source.iterdir():
-                if p.is_file() or p.is_dir():
-                    subreport = BackupReport(f"{report.name} / {p.name}")
-                    all_subreports.append(subreport)
-                    subreport.new_field("Directory", str(p), lambda _: None)
-                    subreport.new_field("Start Time", datetime.now(), lambda _: None)
-                    backup_end = subreport.new_field(
-                        "End Time", datetime.now(), lambda _: None
-                    )
-                    try:
+                nested = p.name in nest and p.is_dir()
+                if not (nested or p.is_file() or p.is_dir()):
+                    continue
+                if nested:
+                    missing_nest.discard(p.name)
+                subreport = BackupReport(f"{report.name} / {p.name}")
+                all_subreports.append(subreport)
+                subreport.new_field("Directory", str(p), lambda _: None)
+                subreport.new_field("Start Time", datetime.now(), lambda _: None)
+                backup_end = subreport.new_field(
+                    "End Time", datetime.now(), lambda _: None
+                )
+                try:
+                    if nested:
+                        self._backup_for_each(
+                            p, skip_if_unchanged, exclude_files.copy(), subreport
+                        )
+                        # The nested directory's own report only summarizes its
+                        # children, so it is omitted when all of them are.
+                        subreport.omittable = subreport.successful and all(
+                            r.omittable for r in subreport.subreports
+                        )
+                    else:
                         self._backup_single(
                             p, skip_if_unchanged, exclude_files.copy(), subreport
                         )
-                        report.add_subreport(subreport)
-                    finally:
-                        backup_end.data = datetime.now()
+                    report.add_subreport(subreport)
+                finally:
+                    backup_end.data = datetime.now()
         except Exception as e:
             report.new_field("Error", str(e), lambda _: None)
 
+        if missing_nest:
+            # A nested directory that is missing, or is not a directory, is
+            # flagged so that it is not silently backed up some other way.
+            report.new_field(
+                "Missing Nested Directories",
+                ", ".join(sorted(missing_nest)),
+                lambda _: A.ERROR,
+            )
+
         report.successful = (
-            all(r.successful for r in all_subreports) and len(all_subreports) > 0
+            all(r.successful for r in all_subreports)
+            and len(all_subreports) > 0
+            and not missing_nest
         )
 
     def _backup_single(

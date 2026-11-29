@@ -135,6 +135,17 @@ class BackupApplication:
             action="store_true",
             help="run one backup for each directory and regular file inside source",
         )
+        restic_backup.add_argument(
+            "--nest",
+            action="append",
+            default=[],
+            metavar="NAME",
+            help=(
+                "with --for-each, run one backup for each directory and regular file "
+                "inside the source's child directory NAME, instead of one backup of "
+                "NAME; may be repeated"
+            ),
+        )
         restic_backup.add_argument("source", help="source directory for restic backup")
         restic_backup.set_defaults(func=self.restic_backup)
 
@@ -268,6 +279,7 @@ class BackupApplication:
             for_each=args.for_each,
             skip_if_unchanged=True,
             exclude_files=[],
+            nest=args.nest,
         )
 
     def restic_check(self, args: Namespace) -> BackupReport:
@@ -333,6 +345,8 @@ class BackupApplication:
         """
         argparser = self.argparser()
         args = argparser.parse_args(argv)
+        if getattr(args, "nest", []) and not args.for_each:
+            argparser.error("--nest requires --for-each")
         self.configure_logger(args)
         reporter = self.reporter(args)
         backup_report: BackupReport = args.func(args)
