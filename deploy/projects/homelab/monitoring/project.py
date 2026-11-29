@@ -9,8 +9,8 @@ exporters collect metrics from the Kubernetes host, and the health of its disks.
 VictoriaMetrics also scrapes wg-easy, which homelab.vpn provisions, for the VPN's
 peers, and Blocky, which homelab.blocky provisions, for DNS queries. Hosts outside
 the cluster, such as desktops, push their own metrics to VictoriaMetrics; the
-stack's push output has the URL and credentials that they push with. Fluent Bit
-collects the logs of every pod.
+stack's push output has the URLs and credentials that they push with, which
+push_credentials returns to other stacks. Fluent Bit collects the logs of every pod.
 """
 
 from pulumi import export, Output, ResourceOptions
@@ -19,6 +19,7 @@ import pulumi_kubernetes as k8s
 from infralib import (
     DeploymentTarget,
     Environment,
+    DeploymentContext,
     InfrastructureProject,
     InfrastructureStack,
 )
@@ -42,6 +43,7 @@ from .traefik_metrics import traefik_metric_relabel_configs
 from .victoriametrics import (
     ScrapeJob,
     VictoriaMetricsArgs,
+    VictoriaMetricsPushCredentials,
     provision_victoriametrics,
 )
 from .victorialogs import (
@@ -70,6 +72,24 @@ class HomelabMonitoringProject(InfrastructureProject):
     @classmethod
     def deployment_targets(cls) -> list[DeploymentTarget]:
         return [DeploymentTarget(e, None) for e in [Environment.DEV, Environment.PROD]]
+
+    @classmethod
+    def push_credentials(
+        cls,
+        dctx: DeploymentContext,
+        target: DeploymentTarget,
+    ) -> VictoriaMetricsPushCredentials:
+        """
+        Returns where and how clients push metrics to the given target's
+        VictoriaMetrics.
+        """
+        push = dctx.outputs(cls.stack(target))["push"].value
+        return VictoriaMetricsPushCredentials(
+            url=push["url"],
+            import_prometheus_url=push["import_prometheus_url"],
+            username=push["username"],
+            password=Output.secret(push["password"]),
+        )
 
     def pulumi_program(self) -> None:
         k8s_provider = self.dctx.provider_factory.kubernetes_provider()
@@ -141,6 +161,7 @@ class HomelabMonitoringProject(InfrastructureProject):
             "push",
             {
                 "url": vm.push.url,
+                "import_prometheus_url": vm.push.import_prometheus_url,
                 "username": vm.push.username,
                 "password": Output.secret(vm.push.password),
             },

@@ -6,13 +6,15 @@ This module provisions single-node VictoriaMetrics [1], which scrapes metrics
 targets and stores the results.
 
 VictoriaMetrics has no authentication of its own, so its API is not exposed
-through Traefik. Only its remote write endpoint [2] is, behind HTTP basic
-authentication, so that hosts outside the cluster, such as desktops, can push their
-metrics with an agent such as vmagent. A client that can push cannot read, or
-delete, what VictoriaMetrics stores.
+through Traefik. Only its remote write endpoint [2] and its Prometheus text format
+import endpoint [3] are, behind HTTP basic authentication, so that clients can push
+their metrics: hosts outside the cluster, such as desktops, with an agent such as
+vmagent, and short-lived jobs, such as backups, with a plain HTTP request. A client
+that can push cannot read, or delete, what VictoriaMetrics stores.
 
 [1]: https://docs.victoriametrics.com/victoriametrics/single-server-victoriametrics/
 [2]: https://docs.victoriametrics.com/victoriametrics/integrations/prometheus/#remote-write
+[3]: https://docs.victoriametrics.com/victoriametrics/#how-to-import-data-in-prometheus-exposition-format
 """
 
 from collections.abc import Sequence
@@ -80,8 +82,13 @@ The hostname that hosts outside the cluster push their metrics to.
 
 PUSH_PATH = "/api/v1/write"
 """
-The Prometheus remote write endpoint, the only path that Traefik routes to
-VictoriaMetrics.
+The Prometheus remote write endpoint.
+"""
+
+IMPORT_PROMETHEUS_PATH = "/api/v1/import/prometheus"
+"""
+The endpoint that accepts metrics in the Prometheus text exposition format. With
+PUSH_PATH, it is one of the only paths that Traefik routes to VictoriaMetrics.
 """
 
 PUSH_USER = "push"
@@ -165,6 +172,11 @@ class VictoriaMetricsPushCredentials:
     url: str
     """
     The URL of the remote write endpoint.
+    """
+
+    import_prometheus_url: str
+    """
+    The URL of the endpoint that accepts the Prometheus text exposition format.
     """
 
     username: str
@@ -256,7 +268,10 @@ def provision_victoriametrics(
         # API, including its query and delete endpoints, in the cluster.
         return [
             builder.route(
-                match=f"{builder.default_host_match} && Path(`{PUSH_PATH}`)",
+                match=(
+                    f"{builder.default_host_match} && "
+                    f"(Path(`{PUSH_PATH}`) || Path(`{IMPORT_PROMETHEUS_PATH}`))"
+                ),
                 middlewares=[push_auth.ref()],
             ),
         ]
@@ -339,8 +354,10 @@ def provision_victoriametrics(
     )
     push_secret = push_auth.secret
     assert push_secret is not None
+    push_base_url = f"https://{service_fqdn(dctx, PUSH_HOSTNAME)}"
     push = VictoriaMetricsPushCredentials(
-        url=f"https://{service_fqdn(dctx, PUSH_HOSTNAME)}{PUSH_PATH}",
+        url=f"{push_base_url}{PUSH_PATH}",
+        import_prometheus_url=f"{push_base_url}{IMPORT_PROMETHEUS_PATH}",
         username=PUSH_USER,
         password=push_secret.data.apply(lambda d: decode_secret(d["password"])),
     )
