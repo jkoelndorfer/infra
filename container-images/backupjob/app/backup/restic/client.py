@@ -221,7 +221,10 @@ class ResticClient:
         assert isinstance(cwd, Path)
 
         full_cmd = self.full_cmd(*cmd)
-        proc = self.cmdexec(full_cmd, cwd=cwd, combine_stdout_stderr=True)
+        # Only stdout carries JSON. restic writes warnings and errors to stderr as
+        # plain text, which cmdexec logs, so the streams are kept separate.
+        proc = self.cmdexec(full_cmd, cwd=cwd, combine_stdout_stderr=False)
+        decode_error: json.JSONDecodeError | None = None
         try:
             if single_json_document:
                 json_obj = json.loads(proc.stdout)
@@ -233,16 +236,27 @@ class ResticClient:
                 messages = list(
                     map(lambda ln: json.loads(ln), proc.stdout.splitlines(b"\n"))
                 )
-        except json.JSONDecodeError:
+        except json.JSONDecodeError as e:
+            # A failed command may not produce JSON, and its return code already
+            # reports the failure.
+            decode_error = e
             messages = []
 
-        return result_type(
+        result = result_type(
             repository=self.repository_path,
             cmd=list(cmd),
             full_cmd=full_cmd,
             returncode=proc.returncode,
             messages=messages,
         )
+
+        if decode_error is not None and proc.returncode == ResticReturnCode.RC_OK:
+            raise ResticError(
+                f"restic succeeded, but its output is not JSON: {decode_error}",
+                result,
+            ) from decode_error
+
+        return result
 
     def snapshots(self, latest: Optional[int] = None) -> ResticSnapshotsResult:
         """

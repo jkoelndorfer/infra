@@ -748,3 +748,59 @@ class TestResticClientMockCommandExecutor:
             expected_restic_cmd(["snapshots", "--latest", str(latest)])
             in mock_cmd_executor.invoked_commands
         )
+
+    def test_run_parses_stdout_alone(
+        self,
+        mock_cmd_executor: MockCommandExecutor,
+        restic_client_mock_cmd: ResticClient,
+        snapshots_output: list[dict],
+    ) -> None:
+        """
+        Tests that text restic writes to stderr, such as a deprecation warning,
+        does not prevent its JSON output from being parsed.
+        """
+        stdout = json.dumps(snapshots_output).encode("utf-8")
+        stderr = b"Flag --repack-small has been deprecated\n"
+
+        def factory(
+            cmd: list[str], cwd: Path, combine_stdout_stderr: bool
+        ) -> tuple[int, bytes, bytes | None]:
+            if combine_stdout_stderr:
+                return (0, stderr + stdout, None)
+            return (0, stdout, stderr)
+
+        mock_cmd_executor.cmd_result_factory = factory
+
+        result = restic_client_mock_cmd.snapshots()
+
+        assert len(result.snapshots) == 1
+
+    def test_run_raises_when_successful_output_is_not_json(
+        self,
+        mock_cmd_executor: MockCommandExecutor,
+        restic_client_mock_cmd: ResticClient,
+    ) -> None:
+        """
+        Tests that output that cannot be parsed is an error when restic succeeds,
+        rather than being treated as no messages.
+        """
+        mock_cmd_executor.set_result(returncode=0, stdout=b"not json", stderr=b"")
+
+        with pytest.raises(ResticError, match="not JSON"):
+            restic_client_mock_cmd.snapshots()
+
+    def test_run_tolerates_failed_output_that_is_not_json(
+        self,
+        mock_cmd_executor: MockCommandExecutor,
+        restic_client_mock_cmd: ResticClient,
+    ) -> None:
+        """
+        Tests that a failed command's output that cannot be parsed is treated as
+        no messages, leaving the return code to report the failure.
+        """
+        mock_cmd_executor.set_result(returncode=1, stdout=b"not json", stderr=b"")
+
+        result = restic_client_mock_cmd.snapshots()
+
+        assert result.returncode == 1
+        assert result.messages == []
