@@ -205,6 +205,7 @@ class ResticService:
             prune=True,
             repack_small=True,
         )
+        report.result = result
 
         report.new_field("End Time", datetime.now(), lambda _: None)
         num_kept_snapshots = len(result.kept_snapshots)

@@ -8,20 +8,25 @@ The BackupApplication is invoked by the backup script to perform backups.
 """
 
 from argparse import ArgumentParser, Namespace, _SubParsersAction
+from datetime import UTC, datetime
 from logging import INFO
 from os import environ
 from pathlib import Path
 from sys import stderr
+from time import monotonic
 from typing import Optional
 
 from requests import Session
 
 from .cmd import cmdexec
 from . import log
+from .metrics import MetricsPusher, VictoriaMetricsPusher, operation_metrics
 from .rclone import RcloneClient, RcloneService
 from .restic import ResticClient, ResticService
 from .reporter import BackupReporter, GoogleChatBackupReporter, GoogleChatReportRenderer
 from .report import BackupReport, BackupReportFieldAnnotation as A
+
+logger = log.logger("application")
 
 
 class BackupApplication:
@@ -50,6 +55,14 @@ class BackupApplication:
             choices=["googlechat"],
             required=True,
             help="The implementation to use for backup reporting.",
+        )
+        a.add_argument(
+            "--metrics",
+            action="store",
+            type=str,
+            choices=["victoriametrics", "disabled"],
+            required=True,
+            help="Where to push the operation's metrics, or disabled to push none.",
         )
         a.add_argument(
             "--name",
@@ -339,6 +352,73 @@ class BackupApplication:
                 # an error before we get here.
                 raise ValueError(f"invalid reporter type: {args.reporter}")
 
+    def metrics_pusher(self, args: Namespace) -> Optional[MetricsPusher]:
+        """
+        Returns a MetricsPusher configured according to the provided arguments, or
+        None if metrics are disabled.
+        """
+        match args.metrics:
+            case "victoriametrics":
+                return VictoriaMetricsPusher(
+                    self._required_env("METRICS_PUSH_URL"),
+                    self._required_env("METRICS_PUSH_USERNAME"),
+                    self._required_env("METRICS_PUSH_PASSWORD"),
+                    Session(),
+                )
+
+            case "disabled":
+                return None
+
+            case _:  # pragma: nocover
+                # This code should not be reachable; the argument parser should raise
+                # an error before we get here.
+                raise ValueError(f"invalid metrics type: {args.metrics}")
+
+    def _required_env(self, name: str) -> str:
+        """
+        Returns the value of an environment variable, without surrounding
+        whitespace, raising an error if it is unset or empty.
+        """
+        value = environ.get(name, "").strip()
+        if value == "":
+            raise ValueError(f"missing required environment variable {name}")
+        return value
+
+    def push_metrics(
+        self,
+        args: Namespace,
+        pusher: Optional[MetricsPusher],
+        report: BackupReport,
+        duration_seconds: float,
+    ) -> None:
+        """
+        Pushes the metrics of an operation that produced the given report.
+
+        A failed push is logged and added to the report as an error, which keeps the
+        report from being omitted, but it does not fail the operation. Metrics only
+        observe the backup, so they must not keep the backups that depend on this
+        operation from running.
+        """
+        if pusher is None:
+            return
+        samples = operation_metrics(
+            args.name,
+            args.func.__name__,
+            report,
+            duration_seconds,
+            datetime.now(UTC),
+        )
+        try:
+            pusher.push(samples)
+        except Exception as e:
+            logger.exception("failed to push metrics")
+            report.new_field(
+                "Metrics Error",
+                f"{type(e).__name__}: {e}",
+                lambda _: A.ERROR,
+            )
+            report.omittable = False
+
     def exception_report(self, name: str, e: Exception) -> BackupReport:
         """
         Returns a failed report for an operation that raised an exception instead
@@ -360,14 +440,20 @@ class BackupApplication:
             argparser.error("--nest requires --for-each")
         self.configure_logger(args)
         reporter = self.reporter(args)
+        metrics_pusher = self.metrics_pusher(args)
+        start = monotonic()
         try:
             backup_report: BackupReport = args.func(args)
         except Exception as e:
             # The operation produced no report, so one is posted for its failure.
             # Re-raising leaves the exception to be logged and to fail the process.
-            reporter.report(self.exception_report(args.name, e))
+            failure_report = self.exception_report(args.name, e)
+            self.push_metrics(args, metrics_pusher, failure_report, monotonic() - start)
+            reporter.report(failure_report)
             raise
         self.backup_report = backup_report
+        # Metrics are pushed first, so that a failure to push them is reported.
+        self.push_metrics(args, metrics_pusher, backup_report, monotonic() - start)
         reporter.report(backup_report)
 
         if backup_report.successful:
