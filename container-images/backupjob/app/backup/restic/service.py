@@ -358,6 +358,41 @@ class ResticService:
 
         report.successful = True
 
+        if snapshot_id is not None:
+            self._log_changes(source, snapshot_id, report)
+
+    def _log_changes(
+        self, source: Path, snapshot_id: str, report: BackupReport
+    ) -> None:
+        """
+        Lists the changes between the snapshot that a backup of source took and its
+        parent, in the backup's directory. The command executor logs each changed
+        path with that directory, so the logs record what each backup changed.
+
+        The first snapshot of a source has no parent, and its changes are not
+        listed: they are everything it holds. A failure to list the changes is
+        reported as a warning, because the backup itself succeeded.
+        """
+        try:
+            snapshots = self.client.snapshots(snapshot_ids=[snapshot_id])
+            if snapshots.returncode != ResticReturnCode.RC_OK:
+                raise ResticError("failed to look up the snapshot", snapshots)
+            (snapshot,) = snapshots.snapshots
+            if snapshot.parent is None:
+                return
+
+            diff = self.client.diff(
+                snapshot.parent, snapshot_id, self.client.backup_root(source)
+            )
+            if diff.returncode != ResticReturnCode.RC_OK:
+                raise ResticError("failed to list the snapshot's changes", diff)
+        except Exception as e:
+            report.new_field(
+                "Change Listing Error",
+                f"{type(e).__name__}: {e}",
+                lambda _: A.WARNING,
+            )
+
     def _add_implicit_exclude_file(
         self, source: Path, exclude_files: list[Path]
     ) -> None:

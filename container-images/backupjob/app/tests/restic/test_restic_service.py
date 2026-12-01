@@ -2,15 +2,18 @@
 Tests the ResticService class.
 """
 
+import io
 from os import geteuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from backup.cmd import cmdexec
+from backup.report import BackupReport, BackupReportFieldAnnotation as A
 from backup.restic import ResticClient, ResticService
 
-from testlib import BackupSourceInfo, DataGenerator
+from testlib import BackupSourceInfo, DataGenerator, log_records
 
 
 @pytest.fixture
@@ -578,3 +581,116 @@ class TestResticServiceIntegration:
                 exclude_files=[],
                 nest=["nested"],
             )
+
+
+@pytest.fixture
+def changing_src(tmpdir: Path) -> Path:
+    """
+    Backup source directory with a file to modify, a file to remove, and a
+    directory to add a file to.
+    """
+    src = tmpdir / "changing-src"
+    (src / "dir").mkdir(parents=True)
+    (src / "modified").write_text("before")
+    (src / "removed").write_text("removed")
+    (src / "dir" / "kept").write_text("kept")
+    return src
+
+
+def change_records(log_stream: io.StringIO) -> list[dict[str, Any]]:
+    """
+    Returns the logged lines of restic diff that name a changed path.
+    """
+    return [
+        r
+        for r in log_records(log_stream)
+        if r.get("output", {}).get("message_type") == "change"
+    ]
+
+
+def backup_changing_src(restic_service: ResticService, src: Path) -> BackupReport:
+    """
+    Backs up src, as a single source that is skipped if unchanged.
+    """
+    return restic_service.backup(
+        name="Changing Backup",
+        source=src,
+        for_each=False,
+        skip_if_unchanged=True,
+        exclude_files=[],
+    )
+
+
+class TestResticServiceChanges:
+    """
+    Tests that the paths that each backup changed are logged.
+    """
+
+    @pytest.mark.slow
+    def test_backup_logs_changes(
+        self,
+        changing_src: Path,
+        restic_service: ResticService,
+        log_stream: io.StringIO,
+    ) -> None:
+        """
+        Tests that each path that a backup changed is logged, with the directory
+        that its path is relative to.
+        """
+        backup_changing_src(restic_service, changing_src)
+        (changing_src / "modified").write_text("after")
+        (changing_src / "removed").unlink()
+        (changing_src / "dir" / "added").write_text("added")
+
+        report = backup_changing_src(restic_service, changing_src)
+
+        changes = change_records(log_stream)
+        assert report.successful
+        assert {(c["output"]["modifier"], c["output"]["path"]) for c in changes} == {
+            ("M", "/modified"),
+            ("-", "/removed"),
+            ("+", "/dir/added"),
+        }
+        assert {c["cwd"] for c in changes} == {str(changing_src)}
+
+    @pytest.mark.slow
+    def test_first_backup_logs_no_changes(
+        self,
+        changing_src: Path,
+        restic_service: ResticService,
+        log_stream: io.StringIO,
+    ) -> None:
+        """
+        Tests that a source's first snapshot, which has no parent, lists no
+        changes.
+        """
+        report = backup_changing_src(restic_service, changing_src)
+
+        assert report.successful
+        assert change_records(log_stream) == []
+
+    @pytest.mark.slow
+    def test_change_listing_failure(
+        self,
+        changing_src: Path,
+        restic_service: ResticService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """
+        Tests that a failure to list a backup's changes is a warning, which does not
+        fail the backup.
+        """
+        backup_changing_src(restic_service, changing_src)
+        (changing_src / "modified").write_text("after")
+
+        def fail(*_: object) -> None:
+            raise RuntimeError("diff failed")
+
+        monkeypatch.setattr(restic_service.client, "diff", fail)
+        report = backup_changing_src(restic_service, changing_src)
+
+        error = report.find_one_field(lambda f: f.label == "Change Listing Error")
+        assert report.successful
+        assert error is not None
+        assert error.data == "RuntimeError: diff failed"
+        assert error.annotation == A.WARNING

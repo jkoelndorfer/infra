@@ -5,6 +5,7 @@ backup.restic.client
 Contains the implementation for the restic client.
 """
 
+from collections.abc import Sequence
 import json
 from pathlib import Path
 from typing import Optional, Type, TypeVar
@@ -87,10 +88,8 @@ class ResticClient:
             optional_args.extend(["--exclude-file", str(p)])
 
         if source.is_dir():
-            cwd = source
             backup_src = "."
         else:
-            cwd = source.parent
             backup_src = source.name
 
         # Here, we force use of relative paths. Using absolute paths means that if any
@@ -104,6 +103,33 @@ class ResticClient:
             *optional_args,
             backup_src,
             result_type=ResticBackupResult,
+            cwd=self.backup_root(source),
+            single_json_document=False,
+        )
+
+    @classmethod
+    def backup_root(cls, source: Path) -> Path:
+        """
+        Returns the directory that a backup of source runs in. Paths in its snapshot
+        are relative to this directory.
+        """
+        if source.is_dir():
+            return source
+        return source.parent
+
+    def diff(self, source_id: str, target_id: str, cwd: Path) -> ResticResult:
+        """
+        Lists the changes between two snapshots, running in cwd. Its messages are
+        the changed paths, relative to the directory that the snapshots were taken
+        in, followed by statistics [1].
+
+        [1]: https://restic.readthedocs.io/en/stable/075_scripting.html#diff
+        """
+        return self.run(
+            "diff",
+            source_id,
+            target_id,
+            result_type=ResticResult,
             cwd=cwd,
             single_json_document=False,
         )
@@ -258,9 +284,11 @@ class ResticClient:
 
         return result
 
-    def snapshots(self, latest: Optional[int] = None) -> ResticSnapshotsResult:
+    def snapshots(
+        self, latest: Optional[int] = None, snapshot_ids: Sequence[str] = ()
+    ) -> ResticSnapshotsResult:
         """
-        Lists the repository's snapshots.
+        Lists the repository's snapshots, or only those with the given IDs.
         """
         optional_args: list[str] = list()
         if latest is not None:
@@ -269,6 +297,7 @@ class ResticClient:
         return self.run(
             "snapshots",
             *optional_args,
+            *snapshot_ids,
             result_type=ResticSnapshotsResult,
             single_json_document=True,
         )
