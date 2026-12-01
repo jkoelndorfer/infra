@@ -22,6 +22,7 @@ from backup.restic.model import (
     ResticCheckResult,
     ResticForgetResult,
     ResticReturnCode,
+    ResticStatsResult,
 )
 
 FINISHED = datetime(2026, 11, 29, 3, 0, 0, tzinfo=UTC)
@@ -173,6 +174,26 @@ def test_restic_check_statistics() -> None:
     result = ResticCheckResult("repo", ["check"], ["restic", "check"], 0, [summary])
 
     assert report_statistics(result) == {("restic_check_errors", None): 2}
+
+
+def test_restic_stats_statistics() -> None:
+    """
+    Tests the statistics of a restic stats of the whole repository.
+    """
+    stats = {
+        "total_size": 1000,
+        "total_uncompressed_size": 3000,
+        "compression_ratio": 3,
+        "total_blob_count": 10,
+        "snapshots_count": 7,
+    }
+    result = ResticStatsResult("repo", ["stats"], ["restic", "stats"], 0, [stats])
+
+    assert report_statistics(result) == {
+        ("restic_repository_size_bytes", None): 1000,
+        ("restic_repository_uncompressed_size_bytes", None): 3000,
+        ("restic_repository_snapshots", None): 7,
+    }
 
 
 def test_restic_forget_statistics() -> None:

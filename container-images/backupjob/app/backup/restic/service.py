@@ -189,6 +189,9 @@ class ResticService:
     ) -> BackupReport:
         """
         Prunes snapshots and repacks objects in the restic repository.
+
+        The report has a subreport of the repository's statistics afterwards, as
+        `_repository_stats` describes.
         """
         report = BackupReport(name)
 
@@ -221,7 +224,38 @@ class ResticService:
         if result.returncode == ResticReturnCode.RC_OK:
             report.successful = True
 
+        self._repository_stats(report.new_subreport("Repository"))
+
         return report
+
+    def _repository_stats(self, report: BackupReport) -> None:
+        """
+        Adds the repository's size and number of snapshots to report.
+
+        The statistics are recorded for metrics, rather than to be read in every
+        report, so the report is omittable when they were collected. It is not when
+        collecting them failed, so that the failure is reported.
+        """
+        try:
+            result = self.client.stats()
+        except Exception as e:
+            report.new_field(
+                "Error", f"{type(e).__name__}: {e}", lambda _: A.MULTILINE_TEXT
+            )
+            return
+        report.result = result
+
+        if result.summary is None:
+            report.new_field("Error Code", result.returncode, lambda _: A.ERROR)
+            return
+
+        report.new_field("Size", result.summary.total_size, lambda _: None)
+        report.new_field(
+            "Uncompressed Size", result.summary.total_uncompressed_size, lambda _: None
+        )
+        report.new_field("Snapshots", result.summary.snapshots_count, lambda _: None)
+        report.successful = True
+        report.omittable = True
 
     def _backup_for_each(
         self,

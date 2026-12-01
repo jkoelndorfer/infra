@@ -19,6 +19,7 @@ from .model import (
     ResticCheckResult,
     ResticForgetResult,
     ResticSnapshotsResult,
+    ResticStatsResult,
     ResticReturnCode,
 )
 
@@ -283,6 +284,19 @@ class ResticClient:
             ) from decode_error
 
         return result
+
+    def stats(self) -> ResticStatsResult:
+        """
+        Returns the statistics of the whole repository: the size of the data it
+        stores, and how many snapshots it has.
+        """
+        return self.run(
+            "stats",
+            "--mode",
+            "raw-data",
+            result_type=ResticStatsResult,
+            single_json_document=True,
+        )
 
     def snapshots(
         self, latest: Optional[int] = None, snapshot_ids: Sequence[str] = ()

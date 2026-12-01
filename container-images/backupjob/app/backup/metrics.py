@@ -29,6 +29,9 @@ Reports also push the statistics of the command they are based on:
   `backupjob_restic_backup_duration_seconds`.
 - restic check: `backupjob_restic_check_errors`.
 - restic forget: `backupjob_restic_forget_snapshots`, by `state` (kept, removed).
+- restic stats: `backupjob_restic_repository_size_bytes`, after compression,
+  `backupjob_restic_repository_uncompressed_size_bytes`, and
+  `backupjob_restic_repository_snapshots`.
 - rclone sync: `backupjob_rclone_sync_transferred_bytes`,
   `backupjob_rclone_sync_transferred_files`, `backupjob_rclone_sync_deleted_files`,
   and `backupjob_rclone_sync_errors`.
@@ -42,7 +45,12 @@ from requests import Session
 
 from .rclone.model import RcloneSyncResult
 from .report import BackupReport
-from .restic.model import ResticBackupResult, ResticCheckResult, ResticForgetResult
+from .restic.model import (
+    ResticBackupResult,
+    ResticCheckResult,
+    ResticForgetResult,
+    ResticStatsResult,
+)
 
 PREFIX = "backupjob"
 
@@ -116,6 +124,16 @@ def _result_statistics(result: object) -> list[tuple[str, float, dict[str, str]]
             ]
         case ResticCheckResult(summary=s) if s is not None:
             return [("restic_check_errors", s.num_errors, {})]
+        case ResticStatsResult(summary=s) if s is not None:
+            return [
+                ("restic_repository_size_bytes", s.total_size, {}),
+                (
+                    "restic_repository_uncompressed_size_bytes",
+                    s.total_uncompressed_size,
+                    {},
+                ),
+                ("restic_repository_snapshots", s.snapshots_count, {}),
+            ]
         case ResticForgetResult():
             return [
                 (

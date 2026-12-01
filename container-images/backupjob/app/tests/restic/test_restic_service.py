@@ -436,6 +436,52 @@ class TestResticServiceIntegration:
         assert snapshots_removed is not None
         assert snapshots_removed.data == 1
 
+        (repository,) = report.subreports
+        size = repository.find_one_field(lambda f: f.label == "Size")
+        snapshots = repository.find_one_field(lambda f: f.label == "Snapshots")
+        assert repository.name == "Prune/Repack / Repository"
+        assert repository.successful
+        assert repository.omittable
+        assert size is not None
+        assert size.data > 0
+        assert snapshots is not None
+        assert snapshots.data == 1
+
+    @pytest.mark.slow
+    def test_prune_repack_stats_failure(
+        self,
+        changing_src: Path,
+        restic_service: ResticService,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """
+        Tests that a failure to collect the repository's statistics is reported,
+        without failing the prune.
+        """
+        backup_changing_src(restic_service, changing_src)
+
+        def fail() -> None:
+            raise RuntimeError("stats failed")
+
+        monkeypatch.setattr(restic_service.client, "stats", fail)
+        report = restic_service.prune_repack(
+            name="Prune/Repack",
+            keep_last=1,
+            keep_within_hourly=None,
+            keep_within_daily=None,
+            keep_within_weekly=None,
+            keep_within_monthly=None,
+            keep_within_yearly=None,
+        )
+
+        (repository,) = report.subreports
+        error = repository.find_one_field(lambda f: f.label == "Error")
+        assert report.successful
+        assert not repository.successful
+        assert not repository.omittable
+        assert error is not None
+        assert error.data == "RuntimeError: stats failed"
+
     @pytest.mark.slow
     def test_backup_for_each_nested(
         self,

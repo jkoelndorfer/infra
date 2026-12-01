@@ -234,6 +234,60 @@ class ResticCheckResult(ResticResult):
             )
 
 
+class ResticStatsSummary:
+    """
+    Object representing the statistics of a whole repository, as `restic stats
+    --mode raw-data` reports them.
+    """
+
+    def __init__(
+        self, total_size: int, total_uncompressed_size: int, snapshots_count: int
+    ) -> None:
+        # The size of the data that the repository stores, after compression.
+        self.total_size = total_size
+        # The size of that data before compression.
+        self.total_uncompressed_size = total_uncompressed_size
+        self.snapshots_count = snapshots_count
+
+
+class ResticStatsResult(ResticResult):
+    """
+    Object representing the result of a `restic stats --mode raw-data` invocation.
+
+    `restic stats` returns a single JSON document [1], such as:
+
+        {"total_size":16278,"total_uncompressed_size":27240,"snapshots_count":4,...}
+
+    [1]: https://restic.readthedocs.io/en/stable/075_scripting.html#stats
+    """
+
+    def __init__(
+        self,
+        repository: str,
+        cmd: list[str],
+        full_cmd: list[str],
+        returncode: int,
+        messages: list[dict[str, Any]],
+    ) -> None:
+        super().__init__(
+            repository=repository,
+            cmd=cmd,
+            full_cmd=full_cmd,
+            returncode=returncode,
+            messages=messages,
+        )
+
+        self.summary: Optional[ResticStatsSummary] = None
+
+        if self.returncode == ResticReturnCode.RC_OK:
+            (stats,) = self.messages
+            self.summary = ResticStatsSummary(
+                total_size=stats["total_size"],
+                total_uncompressed_size=stats["total_uncompressed_size"],
+                snapshots_count=stats["snapshots_count"],
+            )
+
+
 class ResticForgetResult(ResticResult):
     """
     Object representing the result of a `restic forget` invocation.
