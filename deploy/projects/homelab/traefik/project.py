@@ -78,6 +78,13 @@ class HomelabTraefikProject(InfrastructureProject):
     metrics_scraper_namespace_labels = {"local/name": "monitoring"}
     metrics_scraper_pod_labels = {"service-name": "victoriametrics"}
 
+    # The labels of the namespaces whose pods may reach the entrypoints from inside
+    # the cluster, in addition to trusted+. These are homelab.backup's, in each of
+    # its environments, whose pods push metrics through Traefik and may use other
+    # services' APIs. They are spelled out because homelab.backup depends on this
+    # project.
+    cluster_client_namespace_labels = [{"local/name": "backup"}]
+
     # The label the chart gives Traefik's pods.
     pod_labels = {"app.kubernetes.io/name": "traefik"}
 
@@ -259,8 +266,9 @@ class HomelabTraefikProject(InfrastructureProject):
 
     def _provision_ingress_policies(self) -> None:
         """
-        Provisions the policies that admit trusted+ clients to the entrypoints, and
-        only the scrapers to the metrics. Selecting Traefik's pods isolates them, so
+        Provisions the policies that admit trusted+ clients and the pods of
+        cluster_client_namespace_labels' namespaces to the entrypoints, and only the
+        scrapers to the metrics. Selecting Traefik's pods isolates them, so
         these are all the ingress they accept.
         """
         pod_selector = k8s.meta.v1.LabelSelectorArgs(match_labels=self.pod_labels)
@@ -277,7 +285,20 @@ class HomelabTraefikProject(InfrastructureProject):
                 policy_types=["Ingress"],
                 ingress=[
                     k8s.networking.v1.NetworkPolicyIngressRuleArgs(
-                        from_=trusted_plus_peers(self.dctx.config.homelab.network),
+                        from_=[
+                            *trusted_plus_peers(self.dctx.config.homelab.network),
+                            # Traffic from pods to Traefik's load balancer address
+                            # is routed to Traefik's pods inside the cluster, so it
+                            # keeps the pod's address, which trusted+ never matches.
+                            *[
+                                k8s.networking.v1.NetworkPolicyPeerArgs(
+                                    namespace_selector=k8s.meta.v1.LabelSelectorArgs(
+                                        match_labels=labels,
+                                    ),
+                                )
+                                for labels in self.cluster_client_namespace_labels
+                            ],
+                        ],
                         ports=[
                             k8s.networking.v1.NetworkPolicyPortArgs(
                                 port=entrypoint,
