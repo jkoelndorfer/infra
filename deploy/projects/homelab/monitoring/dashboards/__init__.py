@@ -13,6 +13,7 @@ import json
 
 from infralib import DeploymentContext
 
+from .backups import backups_dashboard
 from .blocky import blocky_dashboard
 from .common import DATASOURCE_UID, LOGS_DATASOURCE_UID, Dashboard, DashboardFactory
 from .host import host_dashboard
@@ -22,6 +23,7 @@ from .traefik import traefik_dashboard
 from .vpn import vpn_dashboard
 
 DASHBOARDS: dict[str, DashboardFactory] = {
+    "backups.json": backups_dashboard,
     "blocky.json": blocky_dashboard,
     "host.json": host_dashboard,
     "network.json": network_dashboard,
