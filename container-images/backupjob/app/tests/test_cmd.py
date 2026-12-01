@@ -84,7 +84,7 @@ class TestCmdExecLogging:
         assert [r["msg"] for r in records[1:-1]] == ["one", "two"]
         assert all(r["stream"] == "stdout+stderr" for r in records[1:-1])
         assert all(r["command"] == cmd for r in records)
-        assert records[0]["cwd"] == str(Path.cwd())
+        assert all(r["cwd"] == str(Path.cwd()) for r in records[:-1])
         assert records[-1]["returncode"] == 3
 
     def test_logs_streams_separately(self, log_stream: io.StringIO) -> None:

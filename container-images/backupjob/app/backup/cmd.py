@@ -53,6 +53,7 @@ class RunningCommand:
     """
 
     cmd: list[str]
+    cwd: Path
     proc: subprocess.Popen[bytes]
 
 
@@ -69,7 +70,7 @@ def spawn(cmd: list[str], cwd: Path, combine_stdout_stderr: bool) -> RunningComm
 
     log.info(f"executing command {_quoted(cmd)}", extra={"command": cmd, "cwd": cwd})
     proc = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE, stderr=stderr)
-    return RunningCommand(cmd, proc)
+    return RunningCommand(cmd, cwd, proc)
 
 
 def wait(running: RunningCommand) -> subprocess.CompletedProcess[bytes]:
@@ -77,12 +78,13 @@ def wait(running: RunningCommand) -> subprocess.CompletedProcess[bytes]:
     Waits for a command that `spawn` started, and returns its result.
 
     Logs each non-empty line of the command's output as a record of its own, as
-    the command writes it, with the stream it came from. A line that is a JSON
-    object, as restic and rclone print, is also logged as the record's `output`
-    field, so that its fields are searchable. Logs the command's return code when
-    it exits.
+    the command writes it, with the stream it came from and the directory the
+    command runs in, which locates relative paths in the line. A line that is a
+    JSON object, as restic and rclone print, is also logged as the record's
+    `output` field, so that its fields are searchable. Logs the command's return
+    code when it exits.
     """
-    cmd, proc = running.cmd, running.proc
+    cmd, cwd, proc = running.cmd, running.cwd, running.proc
     assert proc.stdout is not None
     if proc.stderr is None:
         pipes = {"stdout+stderr": proc.stdout}
@@ -93,7 +95,9 @@ def wait(running: RunningCommand) -> subprocess.CompletedProcess[bytes]:
     # pipe cannot block while this process waits on the other.
     output: dict[str, list[bytes]] = {stream: [] for stream in pipes}
     readers = [
-        threading.Thread(target=_read_lines, args=(cmd, stream, pipe, output[stream]))
+        threading.Thread(
+            target=_read_lines, args=(cmd, cwd, stream, pipe, output[stream])
+        )
         for stream, pipe in pipes.items()
     ]
     for r in readers:
@@ -117,7 +121,7 @@ def wait(running: RunningCommand) -> subprocess.CompletedProcess[bytes]:
 
 
 def _read_lines(
-    cmd: list[str], stream: str, pipe: IO[bytes], lines: list[bytes]
+    cmd: list[str], cwd: Path, stream: str, pipe: IO[bytes], lines: list[bytes]
 ) -> None:
     """
     Reads pipe until it closes, collecting and logging each line.
@@ -128,7 +132,7 @@ def _read_lines(
             line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
             if not line.strip():
                 continue
-            extra: dict[str, Any] = {"command": cmd, "stream": stream}
+            extra: dict[str, Any] = {"command": cmd, "cwd": cwd, "stream": stream}
             try:
                 parsed = json.loads(line)
             except ValueError:
