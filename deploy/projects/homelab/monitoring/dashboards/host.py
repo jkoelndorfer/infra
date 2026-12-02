@@ -52,6 +52,11 @@ _SMART = f'job="{SMARTCTL_JOB}",{_INSTANCE}'
 # Memory-backed filesystems hold nothing that outlives a reboot.
 _FILESYSTEMS = f'{_NODE},fstype!~"tmpfs|ramfs"'
 
+# Software RAID arrays (md) and device mapper devices (dm), such as LUKS and LVM
+# volumes, pass their writes on to the disks beneath them, so counting them as well
+# would count the same bytes more than once.
+_PHYSICAL_DISKS = f'{_NODE},device!~"md.+|dm-.+"'
+
 # The node exporter's md state metric has one series per state, with the value 1
 # for the array's current state [1]. Each is given a code, so that a table can show
 # the state as one value. An array in a state that has no series, such as reshaping,
@@ -124,6 +129,7 @@ def host_dashboard(dctx: DeploymentContext) -> Dashboard:
         _pressure({"h": 8, "w": 12, "x": 12, "y": 18}),
         _hardware_temperatures({"h": 8, "w": 24, "x": 0, "y": 26}),
         row("Storage", y=34),
+        _bytes_written(y=35),
         timeseries(
             "Filesystem usage",
             "The share of each filesystem in use.",
@@ -134,7 +140,7 @@ def host_dashboard(dctx: DeploymentContext) -> Dashboard:
                     legend=legend_var("mountpoint"),
                 )
             ],
-            {"h": 8, "w": 12, "x": 0, "y": 35},
+            {"h": 8, "w": 12, "x": 0, "y": 39},
             "percentunit",
             stacked=False,
             fill_opacity=0,
@@ -148,7 +154,7 @@ def host_dashboard(dctx: DeploymentContext) -> Dashboard:
                     legend=legend_var("device"),
                 )
             ],
-            {"h": 8, "w": 12, "x": 12, "y": 35},
+            {"h": 8, "w": 12, "x": 12, "y": 39},
             "percentunit",
             stacked=False,
             fill_opacity=0,
@@ -159,11 +165,11 @@ def host_dashboard(dctx: DeploymentContext) -> Dashboard:
             "node_disk_read_bytes_total",
             "node_disk_written_bytes_total",
             "Bps",
-            {"h": 8, "w": 12, "x": 0, "y": 43},
+            {"h": 8, "w": 12, "x": 0, "y": 47},
         ),
-        _disk_latency({"h": 8, "w": 12, "x": 12, "y": 43}),
-        row("RAID", y=51),
-        _raid_table(y=52),
+        _disk_latency({"h": 8, "w": 12, "x": 12, "y": 47}),
+        row("RAID", y=55),
+        _raid_table(y=56),
         timeseries(
             "Array sync progress",
             "How far each array is through a resync, recovery or check. Arrays that "
@@ -174,13 +180,13 @@ def host_dashboard(dctx: DeploymentContext) -> Dashboard:
                     legend=legend_var("device"),
                 )
             ],
-            {"h": 8, "w": 24, "x": 0, "y": 58},
+            {"h": 8, "w": 24, "x": 0, "y": 62},
             "percentunit",
             stacked=False,
             fill_opacity=0,
         ),
-        row("Disk health", y=66),
-        _smart_table(y=67),
+        row("Disk health", y=70),
+        _smart_table(y=71),
         timeseries(
             "Disk temperature",
             "Each disk's temperature, as it reports it.",
@@ -190,23 +196,23 @@ def host_dashboard(dctx: DeploymentContext) -> Dashboard:
                     legend=legend_var("device"),
                 )
             ],
-            {"h": 8, "w": 24, "x": 0, "y": 75},
+            {"h": 8, "w": 24, "x": 0, "y": 79},
             "celsius",
             stacked=False,
             fill_opacity=0,
         ),
-        row("Network", y=83),
+        row("Network", y=87),
         _network_traffic(
             "Receive",
             "node_network_receive_bytes_total",
-            {"h": 8, "w": 12, "x": 0, "y": 84},
+            {"h": 8, "w": 12, "x": 0, "y": 88},
         ),
         _network_traffic(
             "Transmit",
             "node_network_transmit_bytes_total",
-            {"h": 8, "w": 12, "x": 12, "y": 84},
+            {"h": 8, "w": 12, "x": 12, "y": 88},
         ),
-        _network_problems({"h": 8, "w": 24, "x": 0, "y": 92}),
+        _network_problems({"h": 8, "w": 24, "x": 0, "y": 96}),
     ]
     for i, panel in enumerate(panels, start=1):
         panel["id"] = i
@@ -496,6 +502,34 @@ def _disk_io(
         stacked=False,
         fill_opacity=10,
     )
+
+
+def _bytes_written(y: int) -> dict[str, Any]:
+    """
+    Returns a tile that shows the bytes written to the host's disks over the
+    dashboard's time range, in total and by disk.
+    """
+    written = f"increase(node_disk_written_bytes_total{{{_PHYSICAL_DISKS}}}[$__range])"
+    panel = stat(
+        "Bytes written",
+        "The bytes written to the host's physical disks over the dashboard's time "
+        "range, in total and by disk. Writes to RAID arrays and to encrypted or "
+        "LVM volumes are counted where they land, on the disks beneath, so a "
+        "mirrored write counts once for each disk it is written to.",
+        f"sum({written})",
+        "bytes",
+        x=0,
+        y=y,
+        legend="total",
+    )
+    panel["targets"].append(target(written, legend=legend_var("device"), ref_id="B"))
+    # The tile shows one value per series for the whole range, so it is queried
+    # once, at the range's end, rather than at every step.
+    for t in panel["targets"]:
+        t |= {"range": False, "instant": True}
+    panel["gridPos"] = {"h": 4, "w": 24, "x": 0, "y": y}
+    panel["options"] |= {"graphMode": "none", "textMode": "value_and_name"}
+    return panel
 
 
 def _disk_latency(grid_pos: dict[str, int]) -> dict[str, Any]:
