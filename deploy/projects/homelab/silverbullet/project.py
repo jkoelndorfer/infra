@@ -61,7 +61,7 @@ class HomelabSilverBulletProject(InfrastructureProject):
     data_directory = PurePosixPath("/data")
     service_name = "silverbullet"
 
-    image = "ghcr.io/silverbulletmd/silverbullet:3.0.0"
+    image = "ghcr.io/silverbulletmd/silverbullet:3.0.1"
 
     @classmethod
     def dependencies(cls, target: DeploymentTarget) -> list[InfrastructureStack]:
