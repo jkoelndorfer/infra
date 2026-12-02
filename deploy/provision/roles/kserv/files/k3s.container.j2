@@ -24,6 +24,11 @@ Exec=server \
   --cluster-dns {{ cluster_dns }} \
   --default-local-storage-path {{ data0 }}/k3s/storage \
   --disable=traefik
+
+# The default PidsLimit is 2048, which is too low for the number of
+# services on kserv.
+PidsLimit=16384
+
 PodmanArgs=--privileged
 Network=host
 Volume=/var/log/containers:/var/log/containers
