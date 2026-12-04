@@ -521,7 +521,7 @@ firewall {
     }
   }
 
-  name LOCKDOWN_OUT {
+  name LOCKDOWN_IN {
     default-action drop
     rule 1 {
       action accept
@@ -697,8 +697,8 @@ interfaces {
         local {
           name ROUTER_LOCAL
         }
-        out {
-          name LOCKDOWN_OUT
+        in {
+          name LOCKDOWN_IN
         }
       }
     }
